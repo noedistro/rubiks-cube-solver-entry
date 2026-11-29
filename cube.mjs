@@ -115,6 +115,34 @@ export function inverseMove(m) {
   return face * 3 + (power === 0 ? 2 : power === 2 ? 0 : 1);
 }
 
+/**
+ * The inverse cube: the state that undoes s. Cubie i in s sits at position
+ * cp[i] with twist co[i]; in the inverse it sits back at i, with twist
+ * (-co[i]) mod 3. Edges are the same, except an edge's flip is its own
+ * inverse, so eo carries over unchanged. invertState is an involution:
+ * invertState(invertState(s)) is s again. Used for the inverse-cube probe:
+ * solving the inverse and inverting the solution back solves the original.
+ */
+export function invertState(s) {
+  const inv = new Int8Array(40);
+  for (let i = 0; i < 8; i++) {
+    inv[s[i]] = i;
+    inv[8 + s[i]] = (3 - s[8 + i]) % 3;
+  }
+  for (let i = 0; i < 12; i++) {
+    inv[16 + s[16 + i]] = i;
+    inv[28 + s[16 + i]] = s[28 + i];
+  }
+  return inv;
+}
+
+/** Inverts a whole solution: reverse the order, invert each move. */
+export function invertMoves(moves) {
+  const out = new Array(moves.length);
+  for (let i = 0; i < moves.length; i++) out[i] = inverseMove(moves[moves.length - 1 - i]);
+  return out;
+}
+
 /** The name of move number m: U, U2, U', R, ... */
 export function moveName(m) {
   return FACES[(m / 3) | 0] + ['', '2', "'"][m % 3];

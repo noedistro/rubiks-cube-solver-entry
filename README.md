@@ -15,10 +15,12 @@ from scratch in JavaScript (Node 22, no dependencies, no network, no clock).
 - `main.ts` — entrypoint: reads `/input/i001..i010/cube.txt`, writes
   `/output/<id>/solution.txt` for each. Round 1 finds a first solution of at
   most 22 moves for every cube (written immediately), then deepens it to
-  phase-1 depth 12; round 2 spends the remaining node budget on depth 13
-  for the cubes that gain most per move saved. Every solution is replayed
-  with the entry's own cube code before it is written; an invalid input is
-  answered with an empty solution and the run continues.
+  phase-1 depth 12, twice per cube: directly and via the cube's inverse
+  (the better of the two is kept). Round 2 spends the remaining node budget
+  on one inverse phase-1 depth-13 probe per cube, longest solution first.
+  Every solution is replayed with the entry's own cube code before it is
+  written; an invalid input is answered with an empty solution and the run
+  continues.
 
 ## Measured results (29 Nov 2026, local Node 24.22.1)
 
@@ -41,6 +43,29 @@ leaf).
   ~679,870 but took 52.5 s locally, too close to the 60 s wall). Reaching
   800,000 would need a different design (16-symmetry reduction or pattern
   databases), not more nodes. No claim is made about the unseen final set.
+
+## Measured results v2 (30 Nov 2026, grade-local, process driver, Node 24.22.1)
+
+- Practice score **709,411** (passed=1, 10/10 answered, L1 regrade
+  reproduced byte for byte). Per-instance lengths: i001 16, i002 17,
+  i003 16, i004 20, i005 19, i006 19, i007 20, i008 19, i009 20, i010 20.
+  One run takes ~33-36 s locally; repo 39,424 bytes.
+- What changed vs v1: every cube is searched twice at phase-1 depth 12 —
+  directly and via its inverse cube (the phase-2 attempt cap and fixed DFS
+  order make the two probes asymmetric, so the inverse finds shorter
+  solutions: i002 20 -> 17, i003 20 -> 18, i006 20 -> 19); round 2 spends
+  the remaining budget on one inverse phase-1 depth-13 probe per cube
+  (measured better than direct: +19,658 vs +12,335 over round 1 in two
+  independent runs; i003 18 -> 16, i004 22 -> 20). Throughput refactors
+  (slice move table, one heuristic evaluation per node, short-circuited
+  max) keep the node rate at ~14M nodes/s locally.
+- Generalisation (two extra 10-cube sets drawn with the kit generator,
+  scored with the kit checker): set A 707,661 (v1: 703,232), set B 751,784
+  (v1: 735,761); average solution length improves on both sets (18.8 ->
+  18.7 and 18.9 -> 18.6 moves). One cube regresses on set A (i005 16 ->
+  18), outweighed by i009 20 -> 17 there; the net is positive on every
+  set measured. The 830,000 target is still not reached, and no claim is
+  made about the unseen final set.
 
 ## Credit
 
