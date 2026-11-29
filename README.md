@@ -23,10 +23,43 @@ from scratch in JavaScript (Node 22, no dependencies, no network, no clock).
   asymmetric). Probes 2-4 receive the incumbent mapped to their
   orientation, so phase-0 runs only once per cube. Round 2 spends the
   remaining node budget on two waves of phase-1 depth-13 probes in
-  reversed DFS order (inverse cube, then sym8-relabeled cube, 13M nodes
-  per cube, longest solution first). Every solution is replayed with the
-  entry's own cube code before it is written; an invalid input is answered
-  with an empty solution and the run continues.
+  reversed DFS order (inverse cube, then sym8-relabeled cube, 10M nodes
+  per cube, longest solution first). Round 3 (v4) spends the rest on three
+  waves of phase-1 depth-14 probes in reversed DFS order, longest cubes
+  only: direct at 15M on the 2 longest, inverse at 15M on the 2 longest,
+  direct at 100M on the single longest (the depth-14 tree is ~10x the
+  depth-13 tree, so only the longest cubes get a ticket). Every solution
+  is replayed with the entry's own cube code before it is written; an
+  invalid input is answered with an empty solution and the run continues.
+
+## Measured results v4 (30 Nov 2026, grade-local, process driver, Node 24.22.1)
+
+- Practice score **816,714** (passed=1, 10/10 answered, L1 regrade
+  reproduced byte for byte, two identical runs, result_sha256
+  602b59aeed59027469f73b757d34ae16d30a27eeddc6ffa9435a698ba0d2ecd4).
+  Per-instance lengths: i001 16, i002 17, i003 16, i004 15, i005 17,
+  i006 16, i007 16, i008 19, i009 19, i010 17 — +53,835 over server v3
+  (762,879). Node budget 730M (spent ~719M); one run takes ~49 s locally
+  (grade-local total 1m38s for two runs). Repo size 54,428 bytes.
+  Extra sets: A 747,424 (v3: 747,424, identical), B 751,784 (v3: 751,784,
+  identical) — no regression on unseen cubes.
+- What changed vs v3: round 2 caps drop 13M -> 10M per cube (10M is the
+  minimal cap that keeps both gains, bench-r3h); round 3 adds three
+  phase-1 depth-14 waves in reversed DFS order on the longest cubes only:
+  direct at 15M (i004 20 -> 15, best on the board), inverse at 15M
+  (i009 20 -> 19), direct at 100M on the single longest cube (i006
+  19 -> 16, best on the board; 80M finds nothing). i008 stays 19 after
+  eight depth-14 tickets failed (bench-r3d/r3i). Target 843,270 NOT
+  reached (gap 26,556) — but v4 is clearly better than v3, and the
+  depth-14 tickets cost nothing on the extra sets.
+- Measured dead ends (not adopted): near-complete depth-13 probes
+  (D13@200M finds nothing); maintaining urToDf directly (WRONG — the
+  move table is G1-only, falsified by work/v4/test-urtodf.mjs);
+  trimming phase-2 attempts (~0% of nodes in deep probes).
+- Wall note: one run takes ~49 s locally vs ~43 s for v3 — closer to
+  the 60 s sandbox wall, but the spend is node-counted (730M cap) and
+  deterministic; the server runs a dedicated CPU while this VM shares
+  one. No claim is made about the unseen final set.
 
 ## Measured results v3 (30 Nov 2026, grade-local confirmed)
 

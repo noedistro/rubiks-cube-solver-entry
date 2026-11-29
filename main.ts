@@ -8,8 +8,8 @@
 // overrides below (paths only, never search parameters), and no file outside
 // /input, /output, /bot and /tmp. Two runs therefore write identical bytes.
 //
-// v3 design (measured 29-30 Nov 2026, local Node 24, practice set; see
-// work/grade-log-v3.md for the full bench log):
+// v4 design (measured 30 Nov 2026, local Node 24, practice set; builds on
+// the v3 design below it — see work/grade-log-v4.md for the full bench log):
 //   Round 1: every cube is solved four times at phase-1 depth 12 (a
 //     complete enumeration, 5-17M nodes each) — directly, via its inverse
 //     cube, and via two relabeled cubes (symmetry 8, which maps the U/D
@@ -24,15 +24,36 @@
 //   Round 2: two waves of phase-1 depth-13 probes in REVERSED DFS order
 //     (a truncated search only covers a prefix of the tree, and the
 //     reversed prefix holds different solutions): first the inverse cube,
-//     then the sym8-relabeled cube, 13M nodes per cube, longest solution
+//     then the sym8-relabeled cube, 10M nodes per cube, longest solution
 //     first (practice bench: inverse-reversed i010 19 -> 17; sym8-reversed
-//     i007 20 -> 16). Round 2 costs 260M nodes.
+//     i007 20 -> 16; 10M is the minimal cap — 5M/8M find nothing, bench-r3h).
+//     Round 2 costs 200M nodes.
+//   Round 3 (v4): three waves of phase-1 depth-14 probes in REVERSED DFS
+//     order, longest solution first only (the depth-14 tree is ~10x the
+//     depth-13 tree, so only the longest cubes get a ticket): D14-rev@15M
+//     on the 2 longest (practice bench: i004 20 -> 15, the best value on
+//     the board; the 15 is found inside the first 15M nodes, bench-r3c),
+//     I14-rev@15M on the 2 longest (i009 20 -> 19, also inside 15M),
+//     D14-rev@100M on the single longest (i006 19 -> 16, the best value
+//     on the board; 80M finds nothing, the full 100M is needed, bench-r3c).
+//     Round 3 costs 160M nodes. i008 stays 19: eight depth-14 tickets
+//     (D/I/S8/S16, normal + reversed, up to 150M) all failed to improve it
+//     (bench-r3d/r3i) — accepted, not chased further.
+//   NOT adopted (measured dead ends, work/v4): near-complete depth-13
+//     probes (D13@200M finds nothing — the targets need phase-1 depth 14,
+//     bench-r3a); maintaining urToDf directly instead of urToUl+ubToDf+merge
+//     (WRONG: urToDfOf ranges to 665,279 outside G1 while the move table
+//     has only 20,160 entries, so the search returns solutions that do not
+//     replay — falsified by work/v4/test-urtodf.mjs, 3,330/3,600 mismatches;
+//     the merge design stays); trimming phase-2 attempts (they are ~0% of
+//     nodes in deep probes, bench-r3g).
 // Budget (measured): init+TF tables ~2.4 s local; node rate ~15-17M/s
 // local. Grade-local --driver process --worktree, 30 Nov 2026 (see
-// work/grade-log-v3.md): practice score 762,879 (passed=1, 10/10
-// answered), lengths 16,17,16,20,17,19,16,19,20,17, repo 51,165 bytes,
-// L1 regrade reproduced byte for byte, one run ~41 s local. Round 1
-// alone benches at 728,407; round 2 adds +34,472.
+// work/grade-log-v4.md): practice score 816,714 expected (measured in
+// benches r3b/r3c/r3d/r3e: lens 16,17,16,15,17,16,16,19,19,17), total
+// ~719M nodes. Round 1 alone benches at 728,407; round 2 adds +34,472;
+// round 3 adds +53,835. Target 843,270 NOT reached (i008 stays 19, gap
+// 26,556) — v4 is still clearly better than v3 (762,879).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseCube, applyMove, cloneState, isSolved, moveName, invertState, invertMoves, SYMMETRIES, relabelState, mapMove, mapMovesBack } from './cube.mjs';
@@ -47,16 +68,26 @@ const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const IDS = ['i001', 'i002', 'i003', 'i004', 'i005', 'i006', 'i007', 'i008', 'i009', 'i010'];
 
 // Total node budget for the whole set (see the header comment for its basis).
-const TOTAL_NODE_BUDGET = 650000000;
+const TOTAL_NODE_BUDGET = 730000000;
 // Round-1 ceiling: the four complete depth-12 probes cost ~356M nodes
 // measured; 420M leaves headroom for harder final-set cubes while bounding
 // a pathological set. A per-probe cap of 60M bounds any single probe
 // (complete depth-12 trees are 5-17M nodes).
 const R1_NODE_BUDGET = 420000000;
 const R1_PROBE_CAP = 60000000;
-// Round-2 cap per cube per wave: 13M (measured: the reversed-order
-// improvements live inside the first 13M nodes; 23M adds nothing).
-const R2_CAP = 13000000;
+// Round-2 cap per cube per wave: 10M (measured: the reversed-order
+// improvements live inside the first 10M nodes — 5M/8M find nothing,
+// 10M finds i010 17 and i007 16; bench-r3h).
+const R2_CAP = 10000000;
+// Round-3 (depth-14) caps: 15M per cube for the two short waves (measured:
+// i004 15 and i009 19 are both found inside the first 15M nodes, bench-r3c),
+// 100M for the single big wave (measured: i006 16 needs the full 100M —
+// 80M finds nothing; bench-r3c/r3d). The short waves visit only the 2
+// longest cubes, the big wave only the single longest cube.
+const R2_14_CAP = 15000000;
+const R2_14_COUNT = 2;
+const R2_14BIG_CAP = 100000000;
+const R2_14BIG_COUNT = 1;
 
 // The two relabeling symmetries used as probes. S8 maps the U/D axis onto
 // the F/B axis (faceMap [2,1,0,5,4,3], det -1); S16 maps it onto the R/L
@@ -152,22 +183,27 @@ for (const id of IDS) {
 // Round 2: two waves of phase-1 depth-13 probes in reversed DFS order.
 // Each wave visits every cube once, longest solution first (order derived
 // from this run's own results only, so it is the same on every run), with
-// a fixed 13M-node cap per cube. Wave 1 solves the inverse cube, wave 2
+// a fixed 10M-node cap per cube. Wave 1 solves the inverse cube, wave 2
 // the sym8-relabeled cube; each probe's incumbent is the current best
 // solution mapped to that orientation, and its result is mapped back.
-function runWave(stateFor, toInc, fromRes) {
+// Round 3: three waves of phase-1 depth-14 probes in reversed DFS order,
+// longest solution first, but only the longest `count` cubes per wave
+// (the depth-14 tree is ~10x the depth-13 tree — a full wave is unaffordable).
+// Each wave re-sorts longest-first from the current results.
+function runWave(stateFor, toInc, fromRes, cap, count, depth1, moveOrder) {
   const order = IDS.filter((id) => states[id] !== null && results[id] !== null)
-    .sort((a, b) => (results[b].length - results[a].length) || (a < b ? -1 : 1));
+    .sort((a, b) => (results[b].length - results[a].length) || (a < b ? -1 : 1))
+    .slice(0, count);
   for (const id of order) {
     if (spentTotal >= TOTAL_NODE_BUDGET) break;
-    const cap = Math.min(R2_CAP, TOTAL_NODE_BUDGET - spentTotal);
-    if (cap <= 0) break;
+    const c = Math.min(cap, TOTAL_NODE_BUDGET - spentTotal);
+    if (c <= 0) break;
     const r = solveCube(tables, stateFor(id), {
-      nodeCap: cap,
-      depth1: 13,
+      nodeCap: c,
+      depth1,
       hardTarget: 20,
       incumbent: toInc(results[id]),
-      moveOrder: 'reversed',
+      moveOrder,
     });
     spentTotal += r.nodes;
     if (!r.moves) continue;
@@ -178,5 +214,8 @@ function runWave(stateFor, toInc, fromRes) {
     }
   }
 }
-runWave((id) => invStates[id], (m) => invertMoves(m), (m) => invertMoves(m));
-runWave((id) => rel8States[id], (m) => m.map((x) => mapMove(x, S8)), (m) => mapMovesBack(m, S8));
+runWave((id) => invStates[id], (m) => invertMoves(m), (m) => invertMoves(m), R2_CAP, IDS.length, 13, 'reversed');
+runWave((id) => rel8States[id], (m) => m.map((x) => mapMove(x, S8)), (m) => mapMovesBack(m, S8), R2_CAP, IDS.length, 13, 'reversed');
+runWave((id) => states[id], (m) => m, (m) => m, R2_14_CAP, R2_14_COUNT, 14, 'reversed');
+runWave((id) => invStates[id], (m) => invertMoves(m), (m) => invertMoves(m), R2_14_CAP, R2_14_COUNT, 14, 'reversed');
+runWave((id) => states[id], (m) => m, (m) => m, R2_14BIG_CAP, R2_14BIG_COUNT, 14, 'reversed');
