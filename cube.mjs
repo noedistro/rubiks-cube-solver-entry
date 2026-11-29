@@ -222,3 +222,142 @@ export function parseCube(str) {
   if (toFacelets(s) !== str) return null;
   return s;
 }
+
+// ---- cube symmetries (relabeling probes, v3) ----
+// A symmetry is a signed permutation matrix M acting on the 3D coordinates
+// of the 54 facelet positions: it moves every sticker to a new position and
+// renames its colour letter by the same face map. The relabeled cube is the
+// conjugate sigma * C * sigma^-1 of the original: a valid cube state with
+// the same centres, solvable by the same solver, but with a different DFS
+// tree — so a probe on the relabeled cube can find a shorter solution that
+// the direct probe misses, exactly like the inverse-cube probe in v2.
+// Derived, not guessed: for the conjugate C' = sigma C sigma^-1, the
+// facelet string satisfies G[P[p]] = rename_sigma(F[p]), where P is the
+// position permutation and rename maps colour letter l to sigma(l); the
+// centres come out right because rename undoes the centre move.
+// Coordinates: x right (R+), y up (U+), z front (F+). Facelet (face, row,
+// col) is read row-major as seen from outside that face:
+//   U: (c-1, 1, r-1)   R: (1, 1-r, 1-c)   F: (c-1, 1-r, 1)
+//   D: (c-1, -1, 1-r)  L: (-1, 1-r, c-1)  B: (1-c, 1-r, -1)
+// (Checked against CORNER_FACELET / EDGE_FACELET: the three stickers of
+// each corner share one position, e.g. URF = U(2,2) = R(0,0) = F(0,2)
+// = (1, 1, 1); the same holds for every corner and edge.)
+function faceletPos(face, r, c) {
+  if (face === 0) return [c - 1, 1, r - 1];
+  if (face === 1) return [1, 1 - r, 1 - c];
+  if (face === 2) return [c - 1, 1 - r, 1];
+  if (face === 3) return [c - 1, -1, 1 - r];
+  if (face === 4) return [-1, 1 - r, c - 1];
+  return [1 - c, 1 - r, -1]; // face 5 (B)
+}
+const _POS = [];
+const _NORM = [];
+// A facelet is identified by its position AND its face normal: the three
+// stickers of one corner share a position but sit on different faces, so a
+// bare position is not a key (that bug made the permutation collapse onto
+// 26 distinct positions). The lookup key is "normal|position".
+const _FACELET_KEY = new Map();
+const _NORMALS = [[0, 1, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0], [-1, 0, 0], [0, 0, -1]];
+for (let f = 0; f < 6; f++) {
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      const p = faceletPos(f, r, c);
+      _POS.push(p);
+      _NORM.push(_NORMALS[f]);
+      _FACELET_KEY.set(_NORMALS[f].join(',') + '|' + p.join(','), _POS.length - 1);
+    }
+  }
+}
+
+// All 48 signed permutation matrices: 6 axis permutations x 8 sign choices.
+// A matrix sends (x, y, z) to (sx * v[ax], sy * v[ay], sz * v[az]); its
+// determinant is the parity of (ax, ay, az) times sx * sy * sz: +1 for the
+// 24 rotations, -1 for the 24 reflections.
+function buildSymmetries() {
+  const out = [];
+  const axes = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const signs = [[1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1], [-1, 1, 1], [-1, 1, -1], [-1, -1, 1], [-1, -1, -1]];
+  for (const ax of axes) {
+    let inv = 0;
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) if (ax[i] > ax[j]) inv++;
+    const parity = inv % 2 === 0 ? 1 : -1;
+    for (const sg of signs) {
+      const det = parity * sg[0] * sg[1] * sg[2];
+      const perm = new Array(54);
+      for (let src = 0; src < 54; src++) {
+        const v = _POS[src];
+        const n = _NORM[src];
+        const w = [sg[0] * v[ax[0]], sg[1] * v[ax[1]], sg[2] * v[ax[2]]];
+        const wn = [sg[0] * n[ax[0]], sg[1] * n[ax[1]], sg[2] * n[ax[2]]];
+        perm[src] = _FACELET_KEY.get(wn.join(',') + '|' + w.join(','));
+      }
+      // faceMap[f] = the face the centre of face f moves to.
+      const faceMap = [];
+      for (let f = 0; f < 6; f++) faceMap.push(((perm[9 * f + 4] - 4) / 9) | 0);
+      const invFaceMap = new Array(6);
+      for (let f = 0; f < 6; f++) invFaceMap[faceMap[f]] = f;
+      out.push({
+        name: 'm' + faceMap.map((f) => FACES[f]).join(''),
+        perm,
+        faceMap,
+        invFaceMap,
+        det,
+      });
+    }
+  }
+  return out;
+}
+
+/** The 48 cube symmetries (24 rotations, det +1; 24 reflections, det -1). */
+export const SYMMETRIES = buildSymmetries();
+const _SYM_BY_PERM = new Map(SYMMETRIES.map((s) => [s.perm.join(','), s]));
+
+/** The symmetry whose permutation is the inverse of s's. */
+export function inverseSymmetry(s) {
+  const inv = new Array(54);
+  for (let i = 0; i < 54; i++) inv[s.perm[i]] = i;
+  return _SYM_BY_PERM.get(inv.join(','));
+}
+
+/**
+ * The cube relabeled by symmetry s: sticker positions move by s.perm and
+ * each colour letter is renamed by s.faceMap (the conjugate sigma C sigma^-1,
+ * so the centres stay valid and parseCube accepts the result).
+ */
+export function relabelState(state, s) {
+  const facelets = toFacelets(state);
+  const out = new Array(54);
+  for (let src = 0; src < 54; src++) {
+    const letter = facelets[src];
+    out[s.perm[src]] = FACES[s.faceMap[FACES.indexOf(letter)]];
+  }
+  return parseCube(out.join(''));
+}
+
+/**
+ * The move on the relabeled cube that corresponds to move m on the original:
+ * a turn of face f becomes a turn of face sigma(f). A rotation (det +1)
+ * keeps the turn direction; a reflection (det -1) reverses it, so a quarter
+ * turn and a counter-quarter swap while a half turn stays a half turn.
+ */
+export function mapMove(m, s) {
+  const face = (m / 3) | 0;
+  const power = m % 3;
+  const p2 = s.det === 1 ? power : (power === 0 ? 2 : power === 2 ? 0 : 1);
+  return s.faceMap[face] * 3 + p2;
+}
+
+/** The inverse of mapMove: a move on the relabeled cube back to the original. */
+export function mapMoveBack(m, s) {
+  const face = (m / 3) | 0;
+  const power = m % 3;
+  const p2 = s.det === 1 ? power : (power === 0 ? 2 : power === 2 ? 0 : 1);
+  return s.invFaceMap[face] * 3 + p2;
+}
+
+/** Maps a whole solution on the relabeled cube back to the original cube. */
+export function mapMovesBack(moves, s) {
+  const out = new Array(moves.length);
+  for (let i = 0; i < moves.length; i++) out[i] = mapMoveBack(moves[i], s);
+  return out;
+}
