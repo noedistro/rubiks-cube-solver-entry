@@ -46,7 +46,7 @@ from scratch in JavaScript (Node 22, no dependencies, no network, no clock).
   design. Node budget 770M (spent ~759M); one run takes ~35.5–35.9 s
   locally (three grade-local invocations averaging ~82 s each, two
   executions + scoring; direct runs 35.5 s and 35.9 s; mount run
-  36.3 s). Repo size 63,059 bytes.
+  36.3 s). Repo size 65,278 bytes.
   Extra sets: A 747,424 (v5: 747,424, identical), B 757,315 (v5: 757,315,
   identical) — no regression on unseen cubes.
 - What changed vs v5: NOTHING in the search — same rounds, caps, counts
