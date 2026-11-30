@@ -8,6 +8,19 @@
 // overrides below (paths only, never search parameters), and no file outside
 // /input, /output, /bot and /tmp. Two runs therefore write identical bytes.
 //
+// v6 design (measured 30 Nov 2026, local Node 24, practice set; the v5
+//   design below it is UNCHANGED — same rounds, caps, counts and score):
+//   the engine got faster instead of the search getting bigger. twophase.mjs
+//   now computes only flip/twist/slice per phase-1 edge and replays the path
+//   to recover the phase-2 coordinates at G1 nodes only (bench-r6a: G1 nodes
+//   are <= 37,081 of 758,803,313, 0.005%), plus inlines the h1/nextMoves
+//   closure calls in the hot loop. The search tree is identical — bench-r6c
+//   vs direct runs prove the solutions move-for-move identical to v5, same
+//   lens [16,17,16,15,17,16,16,19,18,17], same 758,803,313 nodes, score
+//   823,193 — but one run takes ~35.5–35.9 s local (was 47.6–53.0 s). This
+//   is the fix for v5's server rejection: v5's grade run TIMED OUT on the
+//   60 s server wall (stage rejected, no score), so v6 buys ~24 s of margin
+//   instead of more score. See work/grade-log-v6.md for the full bench log.
 // v5 design (measured 30 Nov 2026, local Node 24, practice set; builds on
 //   the v4 design below it — see work/grade-log-v5.md for the full bench log):
 //   Round 2 is restricted to the 6 longest cubes per wave (was all 10):
@@ -63,13 +76,14 @@
 //     replay — falsified by work/v4/test-urtodf.mjs, 3,330/3,600 mismatches;
 //     the merge design stays); trimming phase-2 attempts (they are ~0% of
 //     nodes in deep probes, bench-r3g).
-// Budget (measured): init+TF tables ~2.4 s local; node rate ~15-17M/s
-// local. Grade-local --driver process --worktree, 30 Nov 2026 (see
-// work/grade-log-v4.md): practice score 816,714 expected (measured in
-// benches r3b/r3c/r3d/r3e: lens 16,17,16,15,17,16,16,19,19,17), total
-// ~719M nodes. Round 1 alone benches at 728,407; round 2 adds +34,472;
-// round 3 adds +53,835. Target 843,270 NOT reached (i008 stays 19, gap
-// 26,556) — v4 is still clearly better than v3 (762,879).
+// Budget (measured): init+TF tables ~2.4 s local; node rate ~21M/s local
+// (v6 lazy coordinates; was ~15-17M/s). Grade-local --driver process
+// --worktree, 30 Nov 2026 (see work/grade-log-v5.md): practice score
+// 823,193 expected (measured in benches r5d/r6b/r6c: lens
+// 16,17,16,15,17,16,16,19,18,17), total ~759M nodes. Round 1 alone benches
+// at 728,407; round 2 adds +34,472; round 3 adds +53,835; round 4 adds
+// +6,479. Target 843,270 NOT reached (i008 stays 19, gap 20,077) — v6
+// keeps v5's score and buys wall margin instead (see the v6 note above).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseCube, applyMove, cloneState, isSolved, moveName, invertState, invertMoves, SYMMETRIES, relabelState, mapMove, mapMovesBack } from './cube.mjs';
@@ -84,9 +98,10 @@ const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const IDS = ['i001', 'i002', 'i003', 'i004', 'i005', 'i006', 'i007', 'i008', 'i009', 'i010'];
 
 // Total node budget for the whole set (see the header comment for its basis).
-// v5: 770M (v4 spent ~719M of 730M; the new W4 wave costs 120M, the R2
-// restriction to the 6 longest saves 80M; measured spend ~759M, wall ~52 s
-// local — margin to the 60 s sandbox wall ~8 s, same order as v4's ~11 s).
+// v6: 770M (unchanged from v5); measured spend ~759M, wall ~35.5 s local
+// (was ~52 s in v5 — the lazy-coordinate engine) — margin to the 60 s
+// sandbox wall ~24 s. v5's server grade run timed out at ~50 s local wall,
+// so this margin is the point of v6.
 const TOTAL_NODE_BUDGET = 770000000;
 // Round-1 ceiling: the four complete depth-12 probes cost ~356M nodes
 // measured; 420M leaves headroom for harder final-set cubes while bounding

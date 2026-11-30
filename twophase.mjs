@@ -442,17 +442,10 @@ export function solveCube(t, state, opts) {
   const p2EdgeT = t.sliceUrToDfParity;
   const p2CornerT = t.sliceUrfToDlfParity;
 
-  // h1 = max(TF, sliceFlip, sliceTwist). The TF lookup runs first: when it
-  // alone already exceeds the remaining depth, the node is pruned without
-  // the two slice lookups (the value is the same max either way).
-  const h1 = (flip, twist, slice, togo) => {
-    const a = tfT[twist * N_FLIP + flip];
-    if (a > togo) return a;
-    const b = slFlipT[N_SLICE1 * flip + slice];
-    if (b > togo) return b;
-    const c = slTwistT[N_SLICE1 * twist + slice];
-    return a > b ? (a > c ? a : c) : (b > c ? b : c);
-  };
+  // h1 = max(TF, sliceFlip, sliceTwist) is inlined in phase1 (v6: a closure
+  // call per node is measurable at ~750M nodes). The TF lookup runs first:
+  // when it alone already exceeds the remaining depth, the node is pruned
+  // without the two slice lookups (the value is the same max either way).
   // dist2 = max(edge table, corner table), with the same short-circuit:
   // when the first already exceeds togo, the second lookup is skipped.
   const dist2 = (urToDf, urfToDlf, frToBr, parity, togo) => {
@@ -482,7 +475,7 @@ export function solveCube(t, state, opts) {
     const d2 = dist2(urToDf, urfToDlf, frToBr, parity, togo);
     if (d2 > togo) return false;
     if (togo === 0) return d2 === 0;
-    const next = nextMoves(2, last, moveOrder);
+    const next = moveOrder === 'reversed' ? NEXT2R[last] : NEXT2[last];
     for (let k = 0; k < next.length; k++) {
       const m = next[k];
       p2path[depth] = m;
@@ -520,12 +513,41 @@ export function solveCube(t, state, opts) {
   // G1 node with (d1, urToDf, urfToDlf, frToBr, parity, last) and returns true
   // to stop the whole search. `last` is the face of the previous move (6 =
   // none); passing it down avoids re-reading path[depth - 1] at every node.
-  function phase1(depth, togo, flip, twist, slice, urfToDlf, frToBr, parity, urToUl, ubToDf, last, onLeaf) {
+  function phase1(depth, togo, flip, twist, slice, last, onLeaf) {
     if (++spent > nodeCap) { stop = true; return; }
-    // One h1 per node (v1 computed it twice: once for the G1 check, once
-    // for the prune check).
-    const h = h1(flip, twist, slice, togo);
+    // h1 = max(TF, sliceFlip, sliceTwist), inlined (v6): the TF lookup runs
+    // first — when it alone already exceeds the remaining depth, the node
+    // is pruned without the two slice lookups (same max either way).
+    let h = tfT[twist * N_FLIP + flip];
+    if (h <= togo) {
+      const b = slFlipT[N_SLICE1 * flip + slice];
+      if (b > togo) h = b;
+      else {
+        const c = slTwistT[N_SLICE1 * twist + slice];
+        h = h > b ? (h > c ? h : c) : (b > c ? b : c);
+      }
+    }
     if (h === 0) {
+      // LAZY coordinates (v6): the phase-2 coordinates (urfToDlf, frToBr,
+      // parity, urToUl, ubToDf) are recovered by replaying the path from
+      // the initial cube — they are needed only at G1 nodes, and bench-r6a
+      // measured G1 nodes at <= 37,081 of 758,803,313 nodes (0.005%), so
+      // the replay costs ~2M lookups against ~36B saved. The replay gives
+      // the same values the eager per-edge updates gave (same tables, same
+      // moves), so the search tree, node counts and results are identical.
+      let urfToDlf = urfToDlf0;
+      let frToBr = frToBr0;
+      let parity = parity0;
+      let urToUl = urToUl0;
+      let ubToDf = ubToDf0;
+      for (let i = 0; i < depth; i++) {
+        const m = path[i];
+        urfToDlf = urfT[urfToDlf * 18 + m];
+        frToBr = frT[frToBr * 18 + m];
+        parity = (m % 3 === 1) ? parity : 1 - parity;
+        urToUl = urUlT[urToUl * 18 + m];
+        ubToDf = ubDfT[ubToDf * 18 + m];
+      }
       const urToDf = mergeT[urToUl * 336 + ubToDf];
       if (urToDf !== -1 && urToDf !== undefined) {
         if (onLeaf(depth, urToDf, urfToDlf, frToBr, parity, last)) { stop = true; return; }
@@ -534,13 +556,17 @@ export function solveCube(t, state, opts) {
     }
     if (togo === 0) return;
     if (h > togo) return;
-    const next = nextMoves(1, last, moveOrder);
+    // Only flip/twist/slice advance per edge (v6): the other coordinates
+    // are replayed lazily at G1 nodes (see above). Base indices are
+    // hoisted out of the loop.
+    const next = moveOrder === 'reversed' ? NEXT1R[last] : NEXT1[last];
+    const fb = flip * 18;
+    const tb = twist * 18;
+    const sb = slice * 18;
     for (let k = 0; k < next.length; k++) {
       const m = next[k];
       path[depth] = m;
-      phase1(depth + 1, togo - 1, flipT[flip * 18 + m], twistT[twist * 18 + m], sliceMoveT[slice * 18 + m],
-        urfT[urfToDlf * 18 + m], frT[frToBr * 18 + m], parityMove(parity, m),
-        urUlT[urToUl * 18 + m], ubDfT[ubToDf * 18 + m], (m / 3) | 0, onLeaf);
+      phase1(depth + 1, togo - 1, flipT[fb + m], twistT[tb + m], sliceMoveT[sb + m], (m / 3) | 0, onLeaf);
       if (stop) return;
     }
   }
@@ -549,7 +575,7 @@ export function solveCube(t, state, opts) {
   // answer, found the same way). Cheap: a few hundred thousand nodes.
   if (!best) {
     for (let d1 = 0; d1 < 23 && !stop; d1++) {
-      phase1(0, d1, flip0, twist0, slice0, urfToDlf0, frToBr0, parity0, urToUl0, ubToDf0, 6,
+      phase1(0, d1, flip0, twist0, slice0, 6,
         (depth, urToDf, urfToDlf, frToBr, parity, last) => tryPhase2(depth, urToDf, urfToDlf, frToBr, parity, last, 22, true));
       if (best) break;
     }
@@ -562,7 +588,7 @@ export function solveCube(t, state, opts) {
   // (Phase 0 leaves `stop` set on success; clear it — the deepening is a
   // fresh search under the same node cap.)
   stop = false;
-  phase1(0, depth1, flip0, twist0, slice0, urfToDlf0, frToBr0, parity0, urToUl0, ubToDf0, 6,
+  phase1(0, depth1, flip0, twist0, slice0, 6,
     (depth, urToDf, urfToDlf, frToBr, parity, last) => {
       if (onlyDepth !== null && depth !== onlyDepth) return false;
       const limit = bestLen - 1 < hardTarget ? bestLen - 1 : hardTarget;
