@@ -36,6 +36,42 @@ from scratch in JavaScript (Node 22, no dependencies, no network, no clock).
   code before it is written; an invalid input is answered with an empty
   solution and the run continues.
 
+## Measured results v6 (30 Nov 2026, grade-local, process driver, Node 24.22.1)
+
+- Practice score **823,193** (passed=1, 10/10 answered, L1 regrade
+  reproduced byte for byte, three identical runs, result_sha256
+  d63f6d1c490627d689c8e89741b06ee40f49ea827c140d8ce285b8abb4e0bb22).
+  Per-instance lengths: i001 16, i002 17, i003 16, i004 15, i005 17,
+  i006 16, i007 16, i008 19, i009 18, i010 17 — SAME score as v5, by
+  design. Node budget 770M (spent ~759M); one run takes ~35.5–35.9 s
+  locally (three grade-local invocations averaging ~82 s each, two
+  executions + scoring; direct runs 35.5 s and 35.9 s; mount run
+  36.3 s). Repo size 63,059 bytes.
+  Extra sets: A 747,424 (v5: 747,424, identical), B 757,315 (v5: 757,315,
+  identical) — no regression on unseen cubes.
+- What changed vs v5: NOTHING in the search — same rounds, caps, counts
+  and solutions (bench-r6c vs direct runs prove the solutions
+  move-for-move identical to v5, same 758,803,313 nodes). The engine
+  got faster: phase 1 now advances only flip/twist/slice per edge and
+  replays the path to recover the phase-2 coordinates at G1 nodes only
+  (bench-r6a: G1 nodes are <= 37,081 of 758,803,313, 0.005%), plus the
+  h1/nextMoves closure calls are inlined in the hot loop. Node rate
+  ~21M/s (was ~15–17M/s).
+- Why: v5 was REJECTED by the server — its grade run timed out on the
+  60 s wall (stage rejected, no score, not on the leaderboard), while
+  v4 (816,714, rank ~444) stayed the counted entry. v5's local wall
+  (47.6–53.0 s) left ~7 s of margin; the server CPU is slower than
+  this VM, so it crossed 60 s. v6 buys ~24 s of margin at the same
+  score instead of chasing more score. Target 843,270 still NOT
+  reached (gap 20,077 — i008 19 -> 17 and i009 18 -> 17 would close
+  it); no measured score lever remains in-window (see v5 log).
+- Wall note: one run takes ~35.5–35.9 s locally. The spend is
+  node-counted (770M cap) and deterministic; the final set is a new
+  draw, so its spend can reach the 770M cap (~1.5% more nodes than
+  practice) — worst case ~36 s local. The v1-era wall test (T6) was
+  recalibrated to 40 s for v6 with this distribution documented. No
+  claim is made about the unseen final set.
+
 ## Measured results v5 (30 Nov 2026, grade-local, process driver, Node 24.22.1)
 
 - Practice score **823,193** (passed=1, 10/10 answered, L1 regrade
