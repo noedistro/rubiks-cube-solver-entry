@@ -8,7 +8,23 @@
 // overrides below (paths only, never search parameters), and no file outside
 // /input, /output, /bot and /tmp. Two runs therefore write identical bytes.
 //
-// v4 design (measured 30 Nov 2026, local Node 24, practice set; builds on
+// v5 design (measured 30 Nov 2026, local Node 24, practice set; builds on
+//   the v4 design below it — see work/grade-log-v5.md for the full bench log):
+//   Round 2 is restricted to the 6 longest cubes per wave (was all 10):
+//     bench-r5d proves both v4 R2 hits survive the restriction (I13-rev@10M
+//     still finds i010 19 -> 17, S8-13-rev@10M still finds i007 20 -> 16;
+//     count 6 is the minimum that keeps them — count 5 would drop i010
+//     from wave 1). Every R2 hit in every bench so far landed on a longest
+//     cube. The restriction saves 80M nodes, which funds the new wave.
+//   Round 4 (NEW): one wave of phase-1 depth-14 probes in NORMAL order on
+//     the inverse cube, 60M nodes, 2 longest cubes (bench-r5a: the only
+//     hit of 25 fresh tickets — I14@60M finds i009 19 -> 18, +6,478;
+//     the 18 lives in nodes 45-60M of the prefix, bench-r5c bisect, so
+//     60M is the minimal cap; the wave's i008 ticket finds nothing, as
+//     expected — I14@100M already failed there, bench-r3i). Depth-15 is
+//     NOT a lever: all ten D15 tickets @60M failed (bench-r5b); the i009
+//     17-chase (I14@100M, five D15 tickets) also failed (bench-r5c).
+//     Predicted practice: lens [16,17,16,15,17,16,16,19,18,17], 823,193.
 // the v3 design below it — see work/grade-log-v4.md for the full bench log):
 //   Round 1: every cube is solved four times at phase-1 depth 12 (a
 //     complete enumeration, 5-17M nodes each) — directly, via its inverse
@@ -68,7 +84,10 @@ const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const IDS = ['i001', 'i002', 'i003', 'i004', 'i005', 'i006', 'i007', 'i008', 'i009', 'i010'];
 
 // Total node budget for the whole set (see the header comment for its basis).
-const TOTAL_NODE_BUDGET = 730000000;
+// v5: 770M (v4 spent ~719M of 730M; the new W4 wave costs 120M, the R2
+// restriction to the 6 longest saves 80M; measured spend ~759M, wall ~52 s
+// local — margin to the 60 s sandbox wall ~8 s, same order as v4's ~11 s).
+const TOTAL_NODE_BUDGET = 770000000;
 // Round-1 ceiling: the four complete depth-12 probes cost ~356M nodes
 // measured; 420M leaves headroom for harder final-set cubes while bounding
 // a pathological set. A per-probe cap of 60M bounds any single probe
@@ -77,8 +96,10 @@ const R1_NODE_BUDGET = 420000000;
 const R1_PROBE_CAP = 60000000;
 // Round-2 cap per cube per wave: 10M (measured: the reversed-order
 // improvements live inside the first 10M nodes — 5M/8M find nothing,
-// 10M finds i010 17 and i007 16; bench-r3h).
+// 10M finds i010 17 and i007 16; bench-r3h). v5 visits only the 6 longest
+// cubes per wave (bench-r5d: both hits survive; count 6 is the minimum).
 const R2_CAP = 10000000;
+const R2_COUNT = 6;
 // Round-3 (depth-14) caps: 15M per cube for the two short waves (measured:
 // i004 15 and i009 19 are both found inside the first 15M nodes, bench-r3c),
 // 100M for the single big wave (measured: i006 16 needs the full 100M —
@@ -88,6 +109,11 @@ const R2_14_CAP = 15000000;
 const R2_14_COUNT = 2;
 const R2_14BIG_CAP = 100000000;
 const R2_14BIG_COUNT = 1;
+// Round-4 (v5, depth-14 normal order on the inverse cube): 60M per cube
+// (measured: i009 19 -> 18 lives in nodes 45-60M of the prefix — 15/30/45M
+// all fail, bench-r5c). Visits only the 2 longest cubes.
+const R2_14NEW_CAP = 60000000;
+const R2_14NEW_COUNT = 2;
 
 // The two relabeling symmetries used as probes. S8 maps the U/D axis onto
 // the F/B axis (faceMap [2,1,0,5,4,3], det -1); S16 maps it onto the R/L
@@ -181,15 +207,17 @@ for (const id of IDS) {
 }
 
 // Round 2: two waves of phase-1 depth-13 probes in reversed DFS order.
-// Each wave visits every cube once, longest solution first (order derived
-// from this run's own results only, so it is the same on every run), with
-// a fixed 10M-node cap per cube. Wave 1 solves the inverse cube, wave 2
-// the sym8-relabeled cube; each probe's incumbent is the current best
-// solution mapped to that orientation, and its result is mapped back.
+// Each wave visits the 6 longest cubes (v5 restriction — bench-r5d proves
+// both v4 hits survive; see the header), with a fixed 10M-node cap per
+// cube. Wave 1 solves the inverse cube, wave 2 the sym8-relabeled cube;
+// each probe's incumbent is the current best solution mapped to that
+// orientation, and its result is mapped back.
 // Round 3: three waves of phase-1 depth-14 probes in reversed DFS order,
 // longest solution first, but only the longest `count` cubes per wave
 // (the depth-14 tree is ~10x the depth-13 tree — a full wave is unaffordable).
 // Each wave re-sorts longest-first from the current results.
+// Round 4 (v5): one wave of phase-1 depth-14 probes in NORMAL order on the
+// inverse cube, 2 longest cubes, 60M cap (bench-r5a/r5c/r5d).
 function runWave(stateFor, toInc, fromRes, cap, count, depth1, moveOrder) {
   const order = IDS.filter((id) => states[id] !== null && results[id] !== null)
     .sort((a, b) => (results[b].length - results[a].length) || (a < b ? -1 : 1))
@@ -214,8 +242,11 @@ function runWave(stateFor, toInc, fromRes, cap, count, depth1, moveOrder) {
     }
   }
 }
-runWave((id) => invStates[id], (m) => invertMoves(m), (m) => invertMoves(m), R2_CAP, IDS.length, 13, 'reversed');
-runWave((id) => rel8States[id], (m) => m.map((x) => mapMove(x, S8)), (m) => mapMovesBack(m, S8), R2_CAP, IDS.length, 13, 'reversed');
+runWave((id) => invStates[id], (m) => invertMoves(m), (m) => invertMoves(m), R2_CAP, R2_COUNT, 13, 'reversed');
+runWave((id) => rel8States[id], (m) => m.map((x) => mapMove(x, S8)), (m) => mapMovesBack(m, S8), R2_CAP, R2_COUNT, 13, 'reversed');
 runWave((id) => states[id], (m) => m, (m) => m, R2_14_CAP, R2_14_COUNT, 14, 'reversed');
 runWave((id) => invStates[id], (m) => invertMoves(m), (m) => invertMoves(m), R2_14_CAP, R2_14_COUNT, 14, 'reversed');
 runWave((id) => states[id], (m) => m, (m) => m, R2_14BIG_CAP, R2_14BIG_COUNT, 14, 'reversed');
+// Round 4 (v5): one wave of depth-14 probes in NORMAL order on the inverse
+// cube, longest first (bench-r5a/r5d: i009 19 -> 18; i008 finds nothing).
+runWave((id) => invStates[id], (m) => invertMoves(m), (m) => invertMoves(m), R2_14NEW_CAP, R2_14NEW_COUNT, 14, 'normal');
