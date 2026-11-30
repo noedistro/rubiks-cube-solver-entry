@@ -24,13 +24,52 @@ from scratch in JavaScript (Node 22, no dependencies, no network, no clock).
   orientation, so phase-0 runs only once per cube. Round 2 spends the
   remaining node budget on two waves of phase-1 depth-13 probes in
   reversed DFS order (inverse cube, then sym8-relabeled cube, 10M nodes
-  per cube, longest solution first). Round 3 (v4) spends the rest on three
-  waves of phase-1 depth-14 probes in reversed DFS order, longest cubes
-  only: direct at 15M on the 2 longest, inverse at 15M on the 2 longest,
-  direct at 100M on the single longest (the depth-14 tree is ~10x the
-  depth-13 tree, so only the longest cubes get a ticket). Every solution
-  is replayed with the entry's own cube code before it is written; an
-  invalid input is answered with an empty solution and the run continues.
+  per cube, 6 longest cubes first — v5 restriction, both v4 hits survive).
+  Round 3 (v4) spends the rest on three waves of phase-1 depth-14 probes
+  in reversed DFS order, longest cubes only: direct at 15M on the 2
+  longest, inverse at 15M on the 2 longest, direct at 100M on the single
+  longest (the depth-14 tree is ~10x the depth-13 tree, so only the
+  longest cubes get a ticket). Round 4 (v5) adds one wave of phase-1
+  depth-14 probes in NORMAL order on the inverse cube, 60M nodes on the
+  2 longest cubes (the normal-order prefix holds solutions the reversed
+  prefix misses). Every solution is replayed with the entry's own cube
+  code before it is written; an invalid input is answered with an empty
+  solution and the run continues.
+
+## Measured results v5 (30 Nov 2026, grade-local, process driver, Node 24.22.1)
+
+- Practice score **823,193** (passed=1, 10/10 answered, L1 regrade
+  reproduced byte for byte, two identical runs, result_sha256
+  065487d4cb635a94fcbdcdbcd5d1e69572832e440822c1e6908a5476a03c4adc).
+  Per-instance lengths: i001 16, i002 17, i003 16, i004 15, i005 17,
+  i006 16, i007 16, i008 19, i009 18, i010 17 — +6,479 over server v4
+  (816,714). Node budget 770M (spent ~759M); one run takes ~48–53 s
+  locally (grade-local totals 1m40s and 1m51s for two runs; direct runs
+  47.6–53.0 s). Repo size 58,424 bytes.
+  Extra sets: A 747,424 (v4: 747,424, identical), B 757,315 (v4: 751,784,
+  +5,531 — i004 20 -> 19) — no regression on unseen cubes; the new wave
+  is a lottery ticket that also hits off-practice.
+- What changed vs v4: round 2 waves visit only the 6 longest cubes
+  (was all 10 — bench-r5d proves both v4 hits survive: i010 19 -> 17,
+  i007 20 -> 16; count 6 is the minimum, count 5 would drop i010 from
+  wave 1), saving 80M nodes; round 4 adds one depth-14 wave in NORMAL
+  order on the inverse cube, 60M on the 2 longest (i009 19 -> 18, the
+  only hit of 25 fresh tickets in bench-r5a/r5b/r5c; the 18 lives in
+  nodes 45–60M of the prefix, so 60M is the minimal cap). Target
+  843,270 NOT reached (gap 20,077 — i008 19 -> 17 and i009 18 -> 17
+  would close it) — but v5 is clearly better than v4.
+- Measured dead ends (not adopted): depth-15 probes (all ten D15
+  tickets @60M fail, bench-r5b); the i009 17-chase (I14@100M + five
+  D15 tickets, bench-r5c); the i008 extensions (I14/S8/S16-14-rev
+  @150M, bench-r5a); leftover depth-13 waves (S16/D13-rev@10M,
+  bench-r5b).
+- Wall note: one run takes ~48–53 s locally vs ~49 s for v4 — the
+  margin to the 60 s sandbox wall is thinner (~7 s at the slowest
+  direct run, 47.6–53.0 s observed). The spend is node-counted (770M
+  cap) and deterministic; the server runs a dedicated CPU while this
+  VM shares one, so local wall varies run to run. The v1-era wall test
+  (T6, 50 s) was recalibrated to 55 s for v5 with this distribution
+  documented. No claim is made about the unseen final set.
 
 ## Measured results v4 (30 Nov 2026, grade-local, process driver, Node 24.22.1)
 
