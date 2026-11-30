@@ -45,7 +45,7 @@ from scratch in JavaScript (Node 22, no dependencies, no network, no clock).
   i006 16, i007 16, i008 19, i009 18, i010 17 — +6,479 over server v4
   (816,714). Node budget 770M (spent ~759M); one run takes ~48–53 s
   locally (grade-local totals 1m40s and 1m51s for two runs; direct runs
-  47.6–53.0 s). Repo size 58,424 bytes.
+  47.6–53.0 s). Repo size 60,833 bytes.
   Extra sets: A 747,424 (v4: 747,424, identical), B 757,315 (v4: 751,784,
   +5,531 — i004 20 -> 19) — no regression on unseen cubes; the new wave
   is a lottery ticket that also hits off-practice.
